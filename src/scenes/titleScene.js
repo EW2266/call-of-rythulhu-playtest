@@ -1,3 +1,8 @@
+// Title scene. Options: New Run / Continue / Upload Music / Settings.
+// Custom music import is a top-level title action — once a track is
+// loaded, it persists on sceneManager.shared.musicConfig and the run will
+// play it (rhythm engine syncs to the detected BPM).
+
 import { Scene } from "../core/scene.js";
 import { rhythm } from "../core/rhythm.js";
 import { ui } from "../ui/uiManager.js";
@@ -11,31 +16,36 @@ import { sceneMusic } from "../core/sceneMusic.js";
 import { loadSample } from "../core/audio.js";
 import { tryPlayIntro } from "../ui/cutscene.js";
 import { showMuseum } from "../ui/museumUI.js";
+import { enterRun } from "../ui/runGate.js";
 import { getMouseScreen } from "../core/input.js";
 
 export class TitleScene extends Scene {
   constructor() {
     super();
-    this.menuCursor = true;
+    this.menuCursor = true;   // cardboard arrow cursor (menu scene)
     this.options = [];
     this.selected = 0;
     this._uiInteractor = null;
-    this._status = null;
+    this._status = null;       // analyzer progress / result text
     this._analyzing = false;
   }
 
   enter(sm) {
     this.sceneManager = sm;
     this._rebuildMenu();
-
+    // 60 BPM (D49): the intro's tempo, so its music box carries on under the
+    // title (was 55). The run restarts the clock with its own seed-free grid,
+    // so this never reaches run RNG.
     if (!rhythm.running) rhythm.start({ bpm: 60 });
     this._uiInteractor = new TitleInteractor(this);
     ui.push(this._uiInteractor);
-
+    // The intro's music, then the title's (Unity TitleScreen.Start), and the
+    // intro itself over the title once per page load, cut on that music's grid.
     const music = sceneMusic.play("intro", { takeGrid: true });
     tryPlayIntro({ waitFor: music });
-    loadSample("scene_select");
-
+    loadSample("scene_select");   // character select's piece, ready for New Run
+    // Rebuild the menu when the player switches language from inside
+    // Settings so the new labels show immediately.
     this._unsubLocale = onLocaleChange(() => this._rebuildMenu());
   }
 
@@ -112,12 +122,14 @@ export class TitleScene extends Scene {
     const blob = loadGame();
     if (!blob) return this._newRun();
     this.sceneManager.shared.gameState = blob.state;
-    const { RunScene } = await import("./runScene.js");
-    this.sceneManager.switch(new RunScene());
+    await enterRun(this.sceneManager);   // waits for the run's code and art (runGate.js)
   }
 
-  update( ) {
-
+  update(/* dt */) {
+    // Mouse hover updates the selected index — gives the same visual
+    // feedback as keyboard navigation (the highlighted row colour).
+    // Only retrigger on mouse movement so keyboard navigation still works
+    // when the mouse is idle.
     const m = getMouseScreen();
     if (m.x !== this._lastMouseX || m.y !== this._lastMouseY) {
       this._lastMouseX = m.x;
@@ -133,7 +145,8 @@ export class TitleScene extends Scene {
 
   render(ctx) {
     const phase = rhythm.getBeatProgress();
-
+    // Cardboard table-top backdrop; a dark wash breathes with the beat and
+    // keeps the kraft UI pieces readable on the kraft background.
     const bd = getSprite("ui_backdrop");
     if (bd) {
       ctx.drawImage(bd, 0, 0, 960, 540);
@@ -145,6 +158,9 @@ export class TitleScene extends Scene {
       ctx.fillRect(0, 0, 960, 540);
     }
 
+    // Paper-collage logo (built by tools/font_pipeline/build_logo.py)
+    // bumping with the beat. Its tentacles are allowed to dangle behind
+    // the menu chips, which draw after — that's part of the joke.
     const pulse = 1 + (1 - phase) * 0.04;
     drawTitleLogo(ctx, pulse);
     ctx.textAlign = "center";
@@ -153,6 +169,8 @@ export class TitleScene extends Scene {
     ctx.font = "bold 13px 'COR Marker', monospace";
     ctx.fillText(t("title.tagline"), 480, 464);
 
+    // Build hit rects for each menu option as we render them. Rows are
+    // cardboard button chips with the cardboard arrow as the cursor.
     this._optionRects = [];
     let y = 252;
     for (let i = 0; i < this.options.length; i++) {
@@ -165,6 +183,7 @@ export class TitleScene extends Scene {
       y += 46;
     }
 
+    // Music status / analyzer progress line.
     if (this._status) {
       ctx.fillStyle = this._analyzing ? "#ffd166" : "#a8e6ff";
       ctx.font = "13px 'COR Marker', monospace";
@@ -197,7 +216,7 @@ class TitleInteractor {
     }
     return false;
   }
-
+  // Mouse click: select the row under the cursor and trigger its action.
   onClick(x, y) {
     const s = this.scene;
     const rects = s._optionRects ?? [];
